@@ -44,5 +44,14 @@ pipeline {
                 '''
             }
         }
+
+        stage('Backend Validation') {
+            steps {
+                sh '''
+                    docker run --rm student-task-backend:latest \
+                        bun build index.ts --target=bun --outdir=/tmp/backend-check
+                '''
+            }
+        }
     }
 }
