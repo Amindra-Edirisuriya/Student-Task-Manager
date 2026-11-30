@@ -1,16 +1,10 @@
+
 pipeline {
     agent {
         label 'rootless-docker'
     }
 
     stages {
-
-        stage('Checkout') {
-            steps {
-                git branch: 'main',
-                    url: 'https://github.com/Amindra-Edirisuriya/Student-Task-Manager.git'
-            }
-        }
 
         stage('Environment Check') {
             steps {
