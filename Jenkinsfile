@@ -25,6 +25,18 @@ pipeline {
             }
         }
 
+        stage('Frontend Quality Check') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v "$PWD/client:/app" \
+                        -w /app \
+                        node:22-alpine \
+                        sh -c "npm install && npm run lint && npm run build"
+                '''
+            }
+        }
+
         stage('Build Docker Images') {
             steps {
                 sh '''
