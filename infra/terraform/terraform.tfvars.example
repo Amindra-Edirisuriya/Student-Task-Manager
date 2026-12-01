@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is git-ignored: do not commit it.
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+location            = "southeastasia"
+vm_size             = "Standard_B2s"
+ssh_public_key_path = "~/.ssh/stm_azure.pub"
+ssh_allowed_cidr    = "203.0.113.10/32" # your public IP + /32  (curl -s https://ifconfig.me)

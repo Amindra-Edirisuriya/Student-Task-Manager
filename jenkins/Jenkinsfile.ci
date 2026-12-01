@@ -1,0 +1,213 @@
+// Student Task Manager - CI pipeline (build, test, scan, publish)
+// Jenkins job: Student-Task-Manager-CI  (paste inline, or point the job at jenkins/Jenkinsfile.ci)
+// Agent: rootless-docker. Keep the agent terminal open while this runs.
+// Does NOT deploy and does NOT touch the local Compose project or its mongodb_data volume.
+pipeline {
+    agent { label 'rootless-docker' }
+
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    parameters {
+        choice(name: 'SCAN_MODE', choices: ['warn', 'fail-on-critical'],
+               description: 'warn = report HIGH/CRITICAL only; fail-on-critical = fail if a fixable CRITICAL is found')
+        booleanParam(name: 'TRIGGER_CD', defaultValue: false,
+                     description: 'After a successful push, ask for approval and start Student-Task-Manager-CD with this commit tag')
+    }
+
+    environment {
+        FRONTEND_IMAGE = 'amindra/student-task-frontend'
+        BACKEND_IMAGE  = 'amindra/student-task-backend'
+        REPO_URL       = 'https://github.com/Amindra-12345/Student-Task-Manager.git'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: 'main', url: "${REPO_URL}"
+            }
+        }
+
+        stage('Environment Check') {
+            steps {
+                sh '''
+                    whoami
+                    pwd
+                    docker --version
+                    docker compose version
+                    ls -la
+                    ls -la client server
+                    test -f client/Dockerfile
+                    test -f server/Dockerfile
+                    test -f docker-compose.ci.yml
+                '''
+            }
+        }
+
+        stage('Prepare Image Tag') {
+            steps {
+                script {
+                    env.IMAGE_TAG = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    env.CI_PROJECT = "stm-ci-${env.BUILD_NUMBER}"
+                }
+                echo "Image tag: ${env.IMAGE_TAG}"
+                script { currentBuild.description = "tag ${env.IMAGE_TAG}" }
+            }
+        }
+
+        stage('Frontend Validation') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v "$WORKSPACE/client:/app" \
+                        -w /app node:22 \
+                        sh -c "npm install && npm run lint && npm run build"
+                '''
+            }
+        }
+
+        stage('Backend Unit Tests') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v "$WORKSPACE/server:/app" \
+                        -w /app oven/bun:1 \
+                        sh -c "bun install && bun test ./tests/unit.test.ts"
+                '''
+            }
+        }
+
+        stage('Build Docker Images') {
+            steps {
+                sh '''
+                    docker build \
+                        -t ${FRONTEND_IMAGE}:latest \
+                        -t ${FRONTEND_IMAGE}:${IMAGE_TAG} \
+                        -f client/Dockerfile client
+
+                    docker build \
+                        -t ${BACKEND_IMAGE}:latest \
+                        -t ${BACKEND_IMAGE}:${IMAGE_TAG} \
+                        -f server/Dockerfile server
+                '''
+            }
+        }
+
+        stage('API Integration Tests') {
+            steps {
+                // Separate project name + no host ports + tmpfs MongoDB = cannot clash with the real stack.
+                sh '''
+                    docker compose -p "$CI_PROJECT" -f docker-compose.ci.yml up -d
+
+                    docker run --rm \
+                        --network "${CI_PROJECT}_default" \
+                        -v "$WORKSPACE/server/tests:/tests:ro" \
+                        -e BASE_URL=http://frontend \
+                        -e WAIT_SECONDS=120 \
+                        oven/bun:1 bun /tests/api-integration.ts
+                '''
+            }
+            post {
+                always {
+                    sh '''
+                        docker compose -p "$CI_PROJECT" -f docker-compose.ci.yml logs --no-color > ci-stack.log 2>&1 || true
+                        # Removes only the temporary CI project. No -v: the CI stack has no volumes.
+                        docker compose -p "$CI_PROJECT" -f docker-compose.ci.yml down --remove-orphans || true
+                    '''
+                    archiveArtifacts artifacts: 'ci-stack.log', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Image Vulnerability Scan (Trivy)') {
+            steps {
+                // docker save + trivy --input avoids mounting the rootless Docker socket.
+                sh '''
+                    mkdir -p "$WORKSPACE/trivy"
+                    docker save -o "$WORKSPACE/trivy/frontend.tar" ${FRONTEND_IMAGE}:${IMAGE_TAG}
+                    docker save -o "$WORKSPACE/trivy/backend.tar"  ${BACKEND_IMAGE}:${IMAGE_TAG}
+
+                    status=0
+                    for img in frontend backend; do
+                        echo "===== Trivy report: $img ====="
+                        docker run --rm \
+                            -v "$WORKSPACE/trivy:/work" \
+                            -v trivy-cache:/root/.cache/ \
+                            aquasec/trivy:latest image \
+                            --input /work/$img.tar \
+                            --severity HIGH,CRITICAL \
+                            --no-progress --exit-code 0 \
+                            --format table --output /work/$img-report.txt
+                        cat "$WORKSPACE/trivy/$img-report.txt"
+
+                        if [ "$SCAN_MODE" = "fail-on-critical" ]; then
+                            docker run --rm \
+                                -v "$WORKSPACE/trivy:/work" \
+                                -v trivy-cache:/root/.cache/ \
+                                aquasec/trivy:latest image \
+                                --input /work/$img.tar \
+                                --severity CRITICAL --ignore-unfixed \
+                                --no-progress --exit-code 1 --quiet \
+                                || { echo "Fixable CRITICAL vulnerabilities found in $img"; status=1; }
+                        fi
+                    done
+
+                    rm -f "$WORKSPACE/trivy/"*.tar
+                    exit $status
+                '''
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'trivy/*-report.txt', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKER_USERNAME',
+                    passwordVariable: 'DOCKER_PASSWORD'
+                )]) {
+                    sh '''
+                        set +x
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+                        echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+
+                        docker push ${FRONTEND_IMAGE}:${IMAGE_TAG}
+                        docker push ${FRONTEND_IMAGE}:latest
+                        docker push ${BACKEND_IMAGE}:${IMAGE_TAG}
+                        docker push ${BACKEND_IMAGE}:latest
+                    '''
+                }
+            }
+        }
+
+        stage('Approve and Trigger CD') {
+            when { expression { return params.TRIGGER_CD } }
+            steps {
+                timeout(time: 30, unit: 'MINUTES') {
+                    input message: "Deploy tag ${env.IMAGE_TAG} to Azure?", ok: 'Deploy'
+                }
+                build job: 'Student-Task-Manager-CD', wait: false,
+                      parameters: [string(name: 'IMAGE_TAG', value: env.IMAGE_TAG)]
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "CI completed: ${FRONTEND_IMAGE}:${IMAGE_TAG} and ${BACKEND_IMAGE}:${IMAGE_TAG} were tested, scanned and pushed."
+        }
+        failure {
+            echo 'CI failed. Open Console Output and fix the first failed stage before continuing.'
+        }
+        always {
+            echo 'CI execution finished.'
+        }
+    }
+}

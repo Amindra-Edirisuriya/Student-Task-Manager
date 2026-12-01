@@ -1,0 +1,34 @@
+# Temporary test stack used ONLY by the Jenkins CI integration-test stage.
+# It is safe to run next to the real local stack because:
+#   - Jenkins runs it with its own project name (-p stm-ci-<build>)
+#   - there are no container_name entries and no published host ports
+#   - MongoDB data lives in tmpfs (memory), so no named volume is created
+# It never touches the real mongodb_data volume.
+services:
+  mongodb:
+    image: ${MONGO_IMAGE:-mongo:8.3}
+    tmpfs:
+      - /data/db
+      - /data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    image: ${BACKEND_IMAGE}:${IMAGE_TAG}
+    environment:
+      PORT: 5000
+      MONGODB_URI: mongodb://mongodb:27017/student-task-manager-ci
+      CLIENT_ORIGIN: http://frontend
+      JWT_SECRET: ci-only-secret-not-used-anywhere-else
+      JWT_EXPIRES_IN: 1h
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+  frontend:
+    image: ${FRONTEND_IMAGE}:${IMAGE_TAG}
+    depends_on:
+      - backend

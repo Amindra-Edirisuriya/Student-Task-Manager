@@ -1,0 +1,162 @@
+// Student Task Manager - CD pipeline (deploy a chosen commit-SHA image to the Azure VM)
+// Jenkins job: Student-Task-Manager-CD (new Pipeline job; paste inline or point at jenkins/Jenkinsfile.cd)
+//
+// Jenkins credentials this job needs (create them first, never paste secrets into the script):
+//   azure-vm-ssh        SSH Username with private key  (username: azureuser, key: the VM's private key)
+//   stm-jwt-secret      Secret text                    (long random string for JWT_SECRET)
+//   dockerhub-readonly  Username with password         (ONLY if the Docker Hub repositories are private;
+//                                                        use a read-only Docker Hub access token)
+//
+// Rollback = run this job again with an earlier IMAGE_TAG.
+pipeline {
+    agent { label 'rootless-docker' }
+
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '',
+               description: 'Short commit SHA pushed by CI, e.g. a1b2c3d (avoid "latest")')
+        string(name: 'VM_HOST', defaultValue: '',
+               description: 'Public IP of the Azure VM (terraform output public_ip)')
+        booleanParam(name: 'PRIVATE_REPOS', defaultValue: false,
+                     description: 'Tick only if the Docker Hub repositories are private')
+    }
+
+    environment {
+        FRONTEND_IMAGE = 'amindra/student-task-frontend'
+        BACKEND_IMAGE  = 'amindra/student-task-backend'
+        REPO_URL       = 'https://github.com/Amindra-12345/Student-Task-Manager.git'
+        APP_DIR        = 'student-task-manager'   // relative to the VM user's home
+    }
+
+    stages {
+        stage('Validate Parameters') {
+            steps {
+                script {
+                    if (!params.IMAGE_TAG?.trim()) { error 'IMAGE_TAG is required (use the short commit SHA from CI).' }
+                    if (!params.VM_HOST?.trim())   { error 'VM_HOST is required (terraform output public_ip).' }
+                    if (params.IMAGE_TAG.trim() == 'latest') {
+                        echo 'WARNING: deploying "latest" is not reproducible. Prefer a commit SHA.'
+                    }
+                    currentBuild.description = "${params.IMAGE_TAG} -> ${params.VM_HOST}"
+                }
+            }
+        }
+
+        stage('Checkout Deployment Files') {
+            steps {
+                git branch: 'main', url: "${REPO_URL}"
+                sh 'test -f deploy/docker-compose.azure.yml'
+            }
+        }
+
+        stage('Verify Images Exist on Docker Hub') {
+            when { expression { return !params.PRIVATE_REPOS } }
+            steps {
+                sh '''
+                    docker manifest inspect ${FRONTEND_IMAGE}:${IMAGE_TAG} > /dev/null
+                    docker manifest inspect ${BACKEND_IMAGE}:${IMAGE_TAG}  > /dev/null
+                    echo "Both images exist for tag ${IMAGE_TAG}"
+                '''
+            }
+        }
+
+        stage('Docker Hub Login on VM (private repos only)') {
+            // Logs the VM in to Docker Hub with a READ-ONLY token before pulling.
+            when { expression { return params.PRIVATE_REPOS } }
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                    usernamePassword(credentialsId: 'dockerhub-readonly', usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')
+                ]) {
+                    sh '''
+                        set +x
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts"
+                        echo "$DH_TOKEN" | ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "docker login -u $DH_USER --password-stdin"
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Azure VM') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                    string(credentialsId: 'stm-jwt-secret', variable: 'JWT_SECRET')
+                ]) {
+                    sh '''
+                        set +x
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts -o ConnectTimeout=20"
+                        TARGET="$SSH_USER@$VM_HOST"
+
+                        echo "Checking Docker on the VM..."
+                        ssh $SSH_OPTS "$TARGET" "docker --version && docker compose version && mkdir -p ~/$APP_DIR"
+
+                        echo "Copying Compose file..."
+                        scp $SSH_OPTS deploy/docker-compose.azure.yml "$TARGET:$APP_DIR/docker-compose.yml"
+
+                        echo "Writing .env (secrets sent over SSH stdin, not the command line)..."
+                        {
+                            echo "IMAGE_TAG=$IMAGE_TAG"
+                            echo "JWT_SECRET=$JWT_SECRET"
+                            echo "CLIENT_ORIGIN=http://$VM_HOST"
+                        } | ssh $SSH_OPTS "$TARGET" "umask 077 && cat > ~/$APP_DIR/.env"
+
+                        echo "Pulling images and starting the stack..."
+                        ssh $SSH_OPTS "$TARGET" "cd ~/$APP_DIR && docker compose pull && docker compose up -d --remove-orphans && docker compose ps"
+
+                        ssh $SSH_OPTS "$TARGET" "echo \\"$(date -u +%Y-%m-%dT%H:%M:%SZ) deployed $IMAGE_TAG (Jenkins build $BUILD_NUMBER)\\" >> ~/$APP_DIR/deploy-history.log"
+                    '''
+                }
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                withCredentials([sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
+                    sh '''
+                        set +x
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts"
+
+                        echo "Health check from inside the VM (through Nginx -> backend -> MongoDB)..."
+                        ok=0
+                        for i in $(seq 1 30); do
+                            if ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "curl -fsS http://localhost/api/health | grep -q '\\"db\\":\\"up\\"'"; then
+                                ok=1; break
+                            fi
+                            sleep 5
+                        done
+                        if [ "$ok" != "1" ]; then
+                            echo "Health check failed. Recent logs:"
+                            ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "cd ~/$APP_DIR && docker compose ps && docker compose logs --tail=80 --no-color"
+                            exit 1
+                        fi
+                        echo "Internal health check passed."
+
+                        echo "Running images:"
+                        ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "cd ~/$APP_DIR && docker compose images"
+
+                        echo "Checking MongoDB port is NOT published..."
+                        ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "! docker ps --format '{{.Ports}}' | grep -q 27017" \
+                            && echo "OK: 27017 not published" \
+                            || { echo "MongoDB port is published - fix the Compose file"; exit 1; }
+                    '''
+                }
+                sh '''
+                    echo "Health check from outside (public IP, port 80)..."
+                    docker run --rm curlimages/curl:latest -fsS --max-time 20 "http://$VM_HOST/api/health"
+                    echo
+                '''
+            }
+        }
+    }
+
+    post {
+        success { echo "Deployed ${params.IMAGE_TAG} to http://${params.VM_HOST}" }
+        failure { echo 'CD failed. To roll back, run this job again with the previous working IMAGE_TAG.' }
+    }
+}

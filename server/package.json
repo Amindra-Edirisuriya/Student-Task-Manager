@@ -5,7 +5,9 @@
   "private": true,
   "scripts": {
     "dev": "bun --watch index.ts",
-    "start": "bun index.ts"
+    "start": "bun index.ts",
+    "test": "bun test tests/unit.test.ts",
+    "test:api": "bun tests/api-integration.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",
