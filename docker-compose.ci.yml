@@ -6,7 +6,7 @@
 # It never touches the real mongodb_data volume.
 services:
   mongodb:
-    image: ${MONGO_IMAGE:-mongo:8.3}
+    image: ${MONGO_IMAGE:-mongo:7.0}
     tmpfs:
       - /data/db
       - /data/configdb
