@@ -2,7 +2,7 @@
 // Jenkins job: Student-Task-Manager-CD (new Pipeline job; paste inline or point at jenkins/Jenkinsfile.cd)
 //
 // Jenkins credentials this job needs (create them first, never paste secrets into the script):
-//   azure-vm-ssh        SSH Username with private key  (username: azureuser, key: the VM's private key)
+//   azure-vm-ssh-key-file  Secret file                 (upload the VM's private key file; avoids paste damage)
 //   stm-jwt-secret      Secret text                    (long random string for JWT_SECRET)
 //   dockerhub-readonly  Username with password         (ONLY if the Docker Hub repositories are private;
 //                                                        use a read-only Docker Hub access token)
@@ -31,6 +31,7 @@ pipeline {
         BACKEND_IMAGE  = 'amindra/student-task-backend'
         REPO_URL       = 'https://github.com/Amindra-12345/Student-Task-Manager.git'
         APP_DIR        = 'student-task-manager'   // relative to the VM user's home
+        SSH_USER       = 'azureuser'              // VM admin user (terraform admin_username)
     }
 
     stages {
@@ -70,7 +71,7 @@ pipeline {
             when { expression { return params.PRIVATE_REPOS } }
             steps {
                 withCredentials([
-                    sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                    file(credentialsId: 'azure-vm-ssh-key-file', variable: 'SSH_KEY'),
                     usernamePassword(credentialsId: 'dockerhub-readonly', usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')
                 ]) {
                     sh '''
@@ -86,7 +87,7 @@ pipeline {
         stage('Deploy to Azure VM') {
             steps {
                 withCredentials([
-                    sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                    file(credentialsId: 'azure-vm-ssh-key-file', variable: 'SSH_KEY'),
                     string(credentialsId: 'stm-jwt-secret', variable: 'JWT_SECRET')
                 ]) {
                     sh '''
@@ -119,7 +120,7 @@ pipeline {
 
         stage('Verify Deployment') {
             steps {
-                withCredentials([sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
+                withCredentials([file(credentialsId: 'azure-vm-ssh-key-file', variable: 'SSH_KEY')]) {
                     sh '''
                         set +x
                         KEY_FILE="$WORKSPACE/.stm_ssh_key"; tr -d '\\r' < "$SSH_KEY" > "$KEY_FILE"; echo >> "$KEY_FILE"; chmod 600 "$KEY_FILE"; trap 'rm -f "$KEY_FILE"' EXIT
