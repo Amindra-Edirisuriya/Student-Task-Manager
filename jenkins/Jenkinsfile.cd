@@ -75,7 +75,8 @@ pipeline {
                 ]) {
                     sh '''
                         set +x
-                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts"
+                        KEY_FILE="$WORKSPACE/.stm_ssh_key"; tr -d '\\r' < "$SSH_KEY" > "$KEY_FILE"; echo >> "$KEY_FILE"; chmod 600 "$KEY_FILE"; trap 'rm -f "$KEY_FILE"' EXIT
+                        SSH_OPTS="-i $KEY_FILE -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts"
                         echo "$DH_TOKEN" | ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "docker login -u $DH_USER --password-stdin"
                     '''
                 }
@@ -90,7 +91,8 @@ pipeline {
                 ]) {
                     sh '''
                         set +x
-                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts -o ConnectTimeout=20"
+                        KEY_FILE="$WORKSPACE/.stm_ssh_key"; tr -d '\\r' < "$SSH_KEY" > "$KEY_FILE"; echo >> "$KEY_FILE"; chmod 600 "$KEY_FILE"; trap 'rm -f "$KEY_FILE"' EXIT
+                        SSH_OPTS="-i $KEY_FILE -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts -o ConnectTimeout=20"
                         TARGET="$SSH_USER@$VM_HOST"
 
                         echo "Checking Docker on the VM..."
@@ -120,7 +122,8 @@ pipeline {
                 withCredentials([sshUserPrivateKey(credentialsId: 'azure-vm-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
                     sh '''
                         set +x
-                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts"
+                        KEY_FILE="$WORKSPACE/.stm_ssh_key"; tr -d '\\r' < "$SSH_KEY" > "$KEY_FILE"; echo >> "$KEY_FILE"; chmod 600 "$KEY_FILE"; trap 'rm -f "$KEY_FILE"' EXIT
+                        SSH_OPTS="-i $KEY_FILE -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORKSPACE/.known_hosts"
 
                         echo "Health check from inside the VM (through Nginx -> backend -> MongoDB)..."
                         ok=0
