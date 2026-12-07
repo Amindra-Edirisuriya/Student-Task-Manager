@@ -145,7 +145,7 @@ pipeline {
                         ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "cd ~/$APP_DIR && docker compose images"
 
                         echo "Checking MongoDB port is NOT published..."
-                        ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "! docker ps --format '{{.Ports}}' | grep -q 27017" \
+                        ssh $SSH_OPTS "$SSH_USER@$VM_HOST" "! docker ps --format '{{.Ports}}' | grep -q ':27017->'" \
                             && echo "OK: 27017 not published" \
                             || { echo "MongoDB port is published - fix the Compose file"; exit 1; }
                     '''
