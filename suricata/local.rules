@@ -1,0 +1,6 @@
+# Safe, deterministic application-layer test. Nginx preserves this URI on proxying.
+alert http any any -> $HOME_NET $HTTP_PORTS (msg:"CYBRAID-IDS-TEST HTTP marker observed"; flow:established,to_server; http.uri; content:"CYBRAID-IDS-TEST"; classtype:cybraid-test; sid:1000001; rev:1; priority:3;)
+
+# Demonstration heuristic: 12 SYNs from one source in 10 seconds, not proof of a scan.
+# Counts SYN packets (including retries), not distinct destination ports.
+alert tcp any any -> $HOME_NET any (msg:"CYBRAID possible TCP SYN scan burst"; flags:S; flow:stateless; threshold:type both, track by_src, count 12, seconds 10; classtype:attempted-recon; sid:1000002; rev:1; priority:3;)

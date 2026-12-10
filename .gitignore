@@ -3,3 +3,10 @@ node_modules/
 dist/
 ._*
 .DS_Store
+
+# Runtime IDS output belongs in the external Docker volume, never Git.
+suricata/logs/
+suricata/*.json
+suricata/*.pcap
+suricata/*.pcapng
+suricata/__pycache__/

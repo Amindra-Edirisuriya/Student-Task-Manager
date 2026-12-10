@@ -1,0 +1,89 @@
+%YAML 1.1
+---
+# Deliberately small passive IDS configuration for the demo backend namespace.
+vars:
+  address-groups:
+    # Namespace capture defines the boundary; no dependency on Docker IPAM ranges.
+    HOME_NET: "any"
+    EXTERNAL_NET: "any"
+  port-groups:
+    HTTP_PORTS: "5001"
+
+default-log-dir: /var/log/suricata
+default-rule-path: /etc/suricata
+rule-files:
+  - local.rules
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+fatal-init-errors: true
+runmode: workers
+max-pending-packets: 1024
+
+capture:
+  # Preserve the application's interface settings; requires no NET_ADMIN.
+  disable-offloading: false
+
+af-packet:
+  - interface: default
+    threads: 1
+    cluster-id: 97
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    # All backend ingress/egress is already addressed to this endpoint.
+    disable-promisc: yes
+    # veth checksum offload can present packets before checksum completion.
+    # This only affects passive decoding; host NIC settings are not changed.
+    checksum-checks: no
+
+stream:
+  memcap: 32mb
+  checksum-validation: no
+  inline: no
+  reassembly:
+    memcap: 64mb
+    depth: 1mb
+
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+      libhtp:
+        default-config:
+          personality: IDS
+          request-body-limit: 4kb
+          response-body-limit: 4kb
+
+stats:
+  enabled: yes
+  interval: 10
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      filemode: 644
+      threaded: false
+      buffer-size: 0
+      types:
+        - alert:
+            payload: no
+            packet: no
+            metadata: yes
+            tagged-packets: no
+        # Needed to inspect packet visibility, drops and engine health.
+        - stats:
+            totals: yes
+            threads: no
+            deltas: no
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+
+unix-command:
+  enabled: no

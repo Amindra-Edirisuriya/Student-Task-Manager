@@ -10,11 +10,14 @@ A demonstration task manager that CybrAID can monitor. Students can register, si
 - **API routes:** `POST /api/auth/register`, `POST /api/auth/login`, CRUD at `/api/tasks` (including `PUT`/`DELETE /api/tasks/:id`), and `GET /api/health`.
 - **Docker:** Docker Compose builds the existing frontend and backend images and runs MongoDB. The frontend's Nginx configuration proxies `/api/` to the backend.
 
+Suricata passively inspects the demo backend's network interface and writes EVE JSON to the external `cybraid_suricata_eve` volume. See the [IDS implementation report](suricata/README.md) for capture scope, the read-only integration contract, live test results, and verification commands. CybrAID's application services remain in their separate project.
+
 ## Run the application and monitoring stack
 
-Requirements: Docker with the Compose plugin.
+Requirements: Linux Docker with the Compose plugin, and Python 3 for the IDS preparation and verification helpers.
 
 ```bash
+sh suricata/prepare.sh
 docker compose up --build -d
 docker compose ps
 ```
