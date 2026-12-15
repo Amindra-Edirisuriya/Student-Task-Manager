@@ -17,14 +17,15 @@ pipeline {
     parameters {
         choice(name: 'SCAN_MODE', choices: ['warn', 'fail-on-critical'],
                description: 'warn = report HIGH/CRITICAL only; fail-on-critical = fail if a fixable CRITICAL is found')
-        booleanParam(name: 'TRIGGER_CD', defaultValue: false,
-                     description: 'After a successful push, ask for approval and start Student-Task-Manager-CD with this commit tag')
+        booleanParam(name: 'AUTO_DEPLOY', defaultValue: true,
+                     description: 'After a successful push, automatically start Student-Task-Manager-CD with this commit tag')
     }
 
     environment {
         FRONTEND_IMAGE = 'amindra/student-task-frontend'
         BACKEND_IMAGE  = 'amindra/student-task-backend'
         REPO_URL       = 'https://github.com/Amindra-12345/Student-Task-Manager.git'
+        DEPLOY_VM_HOST = '172.128.33.198'   // Azure VM public IP (terraform output public_ip)
     }
 
     stages {
@@ -190,14 +191,19 @@ pipeline {
             }
         }
 
-        stage('Approve and Trigger CD') {
-            when { expression { return params.TRIGGER_CD } }
+        stage('Auto Deploy to Azure (CD)') {
+            // Runs on every green CI build (including ones started by a push).
+            // Untick AUTO_DEPLOY in "Build with Parameters" to skip deployment for one run.
+            when { expression { return params.AUTO_DEPLOY != false } }
             steps {
-                timeout(time: 30, unit: 'MINUTES') {
-                    input message: "Deploy tag ${env.IMAGE_TAG} to Azure?", ok: 'Deploy'
-                }
+                echo "Starting Student-Task-Manager-CD for tag ${env.IMAGE_TAG} -> ${env.DEPLOY_VM_HOST}"
+                // wait: false so CI frees the agent; CD runs right after on the same agent.
                 build job: 'Student-Task-Manager-CD', wait: false,
-                      parameters: [string(name: 'IMAGE_TAG', value: env.IMAGE_TAG)]
+                      parameters: [
+                          string(name: 'IMAGE_TAG', value: env.IMAGE_TAG),
+                          string(name: 'VM_HOST', value: env.DEPLOY_VM_HOST),
+                          booleanParam(name: 'PRIVATE_REPOS', value: false)
+                      ]
             }
         }
     }
