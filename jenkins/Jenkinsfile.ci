@@ -1,7 +1,4 @@
-// Student Task Manager - CI pipeline (build, test, scan, publish)
-// Jenkins job: Student-Task-Manager-CI  (paste inline, or point the job at jenkins/Jenkinsfile.ci)
-// Agent: rootless-docker. Keep the agent terminal open while this runs.
-// Does NOT deploy and does NOT touch the local Compose project or its mongodb_data volume.
+
 pipeline {
     agent { label 'rootless-docker' }
 
@@ -9,6 +6,12 @@ pipeline {
         disableConcurrentBuilds()
         timeout(time: 60, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    // Check GitHub every ~5 minutes and build when main has new commits.
+    // (Polling, not a webhook: Jenkins runs on localhost, so GitHub cannot call it.)
+    triggers {
+        pollSCM('H/5 * * * *')
     }
 
     parameters {
