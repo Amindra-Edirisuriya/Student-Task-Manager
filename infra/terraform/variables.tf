@@ -58,3 +58,14 @@ variable "tags" {
     purpose = "devops-coursework"
   }
 }
+
+variable "dns_label" {
+  description = "Azure DNS name: <dns_label>.<region>.cloudapp.azure.com (lowercase letters, numbers, hyphens; unique in the region)"
+  type        = string
+  default     = "stm-amindra"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,61}[a-z0-9]$", var.dns_label))
+    error_message = "dns_label must start with a letter and use only lowercase letters, numbers and hyphens."
+  }
+}

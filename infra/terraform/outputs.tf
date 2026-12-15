@@ -14,3 +14,8 @@ output "ssh_command" {
 output "app_url" {
   value = "http://${azurerm_public_ip.vm.ip_address}"
 }
+
+output "app_dns_url" {
+  description = "Friendly URL for the app"
+  value       = "http://${azurerm_public_ip.vm.fqdn}"
+}
