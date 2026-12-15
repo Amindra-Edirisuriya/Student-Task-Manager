@@ -48,3 +48,4 @@ The local API defaults to port 5000 and the Vite client to port 5173. Configure 
 - `deploy/docker-compose.azure.yml` - production stack; only Nginx publishes port 80, MongoDB stays private with a persistent volume.
 
 Backend tests: `cd server && bun install && bun test ./tests/unit.test.ts`. API test against a running stack: `BASE_URL=http://localhost:5173 bun tests/api-integration.ts`.
+
