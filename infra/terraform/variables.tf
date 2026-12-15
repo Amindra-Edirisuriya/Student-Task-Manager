@@ -69,3 +69,9 @@ variable "dns_label" {
     error_message = "dns_label must start with a letter and use only lowercase letters, numbers and hyphens."
   }
 }
+
+variable "teammate_ssh_cidr" {
+  description = "Extra IP range allowed to SSH (teammate's MacBook), e.g. \"61.245.170.229/32\". Empty = no extra rule."
+  type        = string
+  default     = ""
+}

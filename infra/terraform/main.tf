@@ -38,6 +38,22 @@ resource "azurerm_network_security_group" "app" {
     destination_address_prefix = "*"
   }
 
+  # Teammate's SSH access (was added in the portal; now managed here). Skipped when empty.
+  dynamic "security_rule" {
+    for_each = var.teammate_ssh_cidr == "" ? [] : [var.teammate_ssh_cidr]
+    content {
+      name                       = "Allow-SSH-From-MacBook"
+      priority                   = 105
+      direction                  = "Inbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_port_range          = "*"
+      destination_port_range     = "22"
+      source_address_prefix      = security_rule.value
+      destination_address_prefix = "*"
+    }
+  }
+
   security_rule {
     name                       = "Allow-HTTP"
     priority                   = 110
@@ -120,6 +136,11 @@ resource "azurerm_linux_virtual_machine" "app" {
     offer     = "ubuntu-24_04-lts"
     sku       = "server"
     version   = "latest"
+  }
+
+  # Managed identity (was enabled in the portal; now managed here).
+  identity {
+    type = "SystemAssigned"
   }
 
   # Installs Docker Engine + Compose plugin on first boot.
