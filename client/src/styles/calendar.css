@@ -1,0 +1,123 @@
+.calendar .row {
+  gap: 5px;
+}
+.calendar .secondary {
+  font-size: 0.94rem;
+}
+.calendar .between {
+  gap: 14px;
+}
+.dates {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-top: 20px;
+  gap: 4px;
+}
+.dates > small {
+  text-align: center;
+  font-weight: 700;
+  padding: 7px 0;
+}
+.dates button {
+  padding: 7px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  min-height: 90px;
+  gap: 3px;
+  text-align: left;
+}
+.dates button:hover {
+  background: var(--subtle);
+}
+.dates button.other {
+  color: var(--muted);
+  background: var(--bg);
+}
+.dates button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.dates button > span {
+  width: 26px;
+  line-height: 26px;
+  text-align: center;
+  border-radius: 50%;
+  font-size: 0.91rem;
+}
+.dates .now {
+  background: var(--primary);
+  color: white;
+}
+.dates button div span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.82rem;
+  background: var(--tint);
+  color: var(--accent);
+  padding: 2px 5px;
+  border-radius: 5px;
+  margin-top: 3px;
+}
+.dates button div .finished {
+  background: var(--mint);
+  color: var(--good);
+  text-decoration: line-through;
+}
+.dates button div .missed {
+  background: var(--rose);
+  color: var(--red);
+}
+.dates small {
+  padding-left: 4px;
+}
+.day-tasks summary {
+  margin-top: 12px;
+  color: var(--accent);
+}
+@media (max-width: 720px) {
+  .dates {
+    gap: 2px;
+  }
+  .dates button {
+    min-height: 55px;
+    align-items: center;
+    padding: 6px 0;
+    border-radius: 9px;
+  }
+  .dates button div {
+    display: flex;
+    gap: 3px;
+    align-items: center;
+  }
+  .dates button div span {
+    width: 6px;
+    height: 6px;
+    padding: 0;
+    background: currentColor;
+    font-size: 0;
+    margin: 0;
+  }
+  .dates button div .finished,
+  .dates button div .missed {
+    background: currentColor;
+  }
+  .dates button div small {
+    font-size: 0;
+    background: var(--muted);
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+  .calendar .segmented button,
+  .calendar .secondary {
+    padding-inline: 9px;
+  }
+  .calendar .row {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

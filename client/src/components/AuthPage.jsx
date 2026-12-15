@@ -1,182 +1,149 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
+import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, UserRound } from 'lucide-react'
 import { auth } from '../api'
+import { Brand, IconButton, ThemeButton } from './UI'
+import '../styles/auth.css'
 
-const BLANK = { name: '', email: '', password: '', confirmPassword: '' }
-const EMAIL_RE = /^\S+@\S+\.\S+$/
+const fields = [
+  ['name', 'Name', 'Your full name', UserRound],
+  ['email', 'Email address', 'you@example.com', Mail],
+  ['password', 'Password', 'Enter your password', LockKeyhole],
+  ['confirmPassword', 'Confirm password', 'Re-enter your password', LockKeyhole],
+]
 
-function validate(mode, form) {
-  const errors = {}
-  if (mode === 'register' && !form.name.trim()) errors.name = 'Enter your name'
-  if (!form.email.trim()) errors.email = 'Enter your email address'
-  else if (!EMAIL_RE.test(form.email.trim())) errors.email = 'Enter a valid email address'
-  if (!form.password) errors.password = 'Enter your password'
-  else if (mode === 'register' && form.password.length < 8) errors.password = 'Use at least 8 characters'
-  if (mode === 'register' && form.confirmPassword !== form.password) errors.confirmPassword = 'Passwords do not match'
-  return errors
+export default function AuthPage({ onAuthenticated, ...theme }) {
+  const [register, setRegister] = useState(false)
+  return (
+    <main className="auth">
+      <section className="cover">
+        <Brand />
+        <div>
+          <h2>
+            Less noise.
+            <br />
+            More focus.
+          </h2>
+          <p>Organize your tasks, stay ahead of deadlines, and make time for deep work.</p>
+        </div>
+      </section>
+      <section className="entry">
+        <div className="entry-top">
+          <Brand />
+          <ThemeButton {...theme} />
+        </div>
+        <AuthForm
+          key={String(register)}
+          register={register}
+          switchMode={() => setRegister(!register)}
+          onAuthenticated={onAuthenticated}
+        />
+      </section>
+    </main>
+  )
 }
 
-export default function AuthPage({ onAuthenticated }) {
-  const [mode, setMode] = useState('login')
-  const [form, setForm] = useState(BLANK)
-  const [touched, setTouched] = useState({})
-  const [serverError, setServerError] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+function AuthForm({ register, switchMode, onAuthenticated }) {
+  const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '' })
+  const [touched, touch] = useState({})
+  const [visible, show] = useState({})
+  const [failure, setFailure] = useState('')
   const [loading, setLoading] = useState(false)
-  const summaryRef = useRef(null)
+  const errors = {}
+  const name = form.name.trim(),
+    email = form.email.trim(),
+    password = form.password
+  if (register && !name) errors.name = 'Enter your name'
+  if (!/^\S+@\S+\.\S+$/.test(email)) errors.email = 'Enter a valid email address'
+  if (!password) errors.password = 'Enter your password'
+  else if (register && password.length < 8) errors.password = 'Use at least 8 characters'
+  if (register && password !== form.confirmPassword) errors.confirmPassword = 'Passwords do not match'
 
-  const errors = validate(mode, form)
-
-  const change = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }))
-  const blur = (e) => setTouched((t) => ({ ...t, [e.target.name]: true }))
-
-  const switchMode = (next) => {
-    setMode(next)
-    setForm(BLANK)
-    setTouched({})
-    setServerError('')
-  }
-
-  const submit = async (e) => {
-    e.preventDefault()
-    setTouched({ name: true, email: true, password: true, confirmPassword: true })
-    setServerError('')
-
-    if (Object.keys(errors).length > 0) {
-      summaryRef.current?.focus()
-      return
-    }
-
+  async function submit(event) {
+    event.preventDefault()
+    setFailure('')
+    touch({ name: true, email: true, password: true, confirmPassword: true })
+    const first = Object.keys(errors)[0]
+    if (first) return event.currentTarget.elements.namedItem(first).focus()
     setLoading(true)
     try {
-      const user =
-        mode === 'login'
-          ? await auth.login({ email: form.email.trim(), password: form.password })
-          : await auth.register({ name: form.name.trim(), email: form.email.trim(), password: form.password })
+      const user = register
+        ? await auth.register({ name, email, password })
+        : await auth.login({ email, password })
       onAuthenticated(user)
     } catch (err) {
-      setServerError(err.response?.data?.message || 'That request failed. Try again.')
-      summaryRef.current?.focus()
+      setFailure(err.response?.data?.message || 'Unable to connect. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
   }
 
-  const fieldError = (name) => (touched[name] && errors[name] ? errors[name] : '')
-
   return (
-    <main className="auth">
-      <form className="auth-card" onSubmit={submit} noValidate>
-        <h1>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
-        <p className="muted">
-          {mode === 'login' ? 'Sign in to manage your tasks.' : 'Set up an account to start tracking tasks.'}
+    <form onSubmit={submit} noValidate className="auth-form enter">
+      <header>
+        <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
+        <p>{register ? 'Get started with your study workspace.' : 'Sign in to your Studyflow workspace.'}</p>
+      </header>
+      {failure && (
+        <p role="alert" className="error">
+          {failure}
         </p>
-
-        {serverError && (
-          <div className="error" role="alert" tabIndex={-1} ref={summaryRef}>
-            {serverError}
-          </div>
-        )}
-
-        {mode === 'register' && (
-          <label>
-            Name
-            <input
-              name="name"
-              value={form.name}
-              onChange={change}
-              onBlur={blur}
-              autoComplete="name"
-              aria-invalid={Boolean(fieldError('name'))}
-              aria-describedby={fieldError('name') ? 'name-error' : undefined}
-            />
-            {fieldError('name') && (
-              <span className="field-error" id="name-error">
-                {fieldError('name')}
+      )}
+      {fields.map(([key, label, placeholder, Icon]) => {
+        if (!register && (key === 'name' || key === 'confirmPassword')) return null
+        const secret = key.toLowerCase().includes('password')
+        const invalid = touched[key] && errors[key]
+        return (
+          <div className="field" key={key}>
+            <label htmlFor={key}>{label}</label>
+            <div className="input-wrap">
+              <Icon size={18} />
+              <input
+                id={key}
+                name={key}
+                required
+                type={secret && !visible[key] ? 'password' : key === 'email' ? 'email' : 'text'}
+                autoComplete={secret ? (register ? 'new-password' : 'current-password') : key}
+                maxLength={key === 'name' ? 80 : undefined}
+                placeholder={register && key === 'password' ? 'At least 8 characters' : placeholder}
+                value={form[key]}
+                onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+                onBlur={() => touch({ ...touched, [key]: true })}
+                aria-invalid={!!invalid}
+                aria-describedby={invalid ? key + '-error' : undefined}
+              />
+              {secret && (
+                <IconButton
+                  label={(visible[key] ? 'Hide ' : 'Show ') + label.toLowerCase()}
+                  onClick={() => show({ ...visible, [key]: !visible[key] })}
+                >
+                  {visible[key] ? <EyeOff /> : <Eye />}
+                </IconButton>
+              )}
+            </div>
+            {invalid && (
+              <span id={key + '-error'} className="field-error" role="alert">
+                {invalid}
               </span>
             )}
-          </label>
-        )}
-
-        <label>
-          Email
-          <input
-            type="email"
-            name="email"
-            value={form.email}
-            onChange={change}
-            onBlur={blur}
-            autoComplete="email"
-            aria-invalid={Boolean(fieldError('email'))}
-            aria-describedby={fieldError('email') ? 'email-error' : undefined}
-          />
-          {fieldError('email') && (
-            <span className="field-error" id="email-error">
-              {fieldError('email')}
-            </span>
-          )}
-        </label>
-
-        <label>
-          Password
-          <div className="password-field">
-            <input
-              type={showPassword ? 'text' : 'password'}
-              name="password"
-              value={form.password}
-              onChange={change}
-              onBlur={blur}
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              aria-invalid={Boolean(fieldError('password'))}
-              aria-describedby={fieldError('password') ? 'password-error' : undefined}
-            />
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => setShowPassword((v) => !v)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
           </div>
-          {fieldError('password') && (
-            <span className="field-error" id="password-error">
-              {fieldError('password')}
-            </span>
-          )}
-        </label>
-
-        {mode === 'register' && (
-          <label>
-            Confirm password
-            <input
-              type={showPassword ? 'text' : 'password'}
-              name="confirmPassword"
-              value={form.confirmPassword}
-              onChange={change}
-              onBlur={blur}
-              autoComplete="new-password"
-              aria-invalid={Boolean(fieldError('confirmPassword'))}
-              aria-describedby={fieldError('confirmPassword') ? 'confirm-error' : undefined}
-            />
-            {fieldError('confirmPassword') && (
-              <span className="field-error" id="confirm-error">
-                {fieldError('confirmPassword')}
-              </span>
-            )}
-          </label>
+        )
+      })}
+      <button className="primary" disabled={loading}>
+        {loading ? (
+          <LoaderCircle className="spin" />
+        ) : (
+          <>
+            {register ? 'Create account' : 'Sign in'}
+            <ArrowRight size={18} />
+          </>
         )}
-
-        <button className="primary" disabled={loading}>
-          {loading ? (mode === 'login' ? 'Signing in…' : 'Creating account…') : mode === 'login' ? 'Sign in' : 'Create account'}
+      </button>
+      <p className="switch">
+        {register ? 'Already have an account?' : 'Don’t have an account?'}{' '}
+        <button type="button" disabled={loading} className="link" onClick={switchMode}>
+          {register ? 'Sign in' : 'Sign up'}
         </button>
-
-        <p className="muted switch">
-          {mode === 'login' ? "Don't have an account? " : 'Already have an account? '}
-          <button type="button" className="link" onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}>
-            {mode === 'login' ? 'Sign up' : 'Sign in'}
-          </button>
-        </p>
-      </form>
-    </main>
+      </p>
+    </form>
   )
 }

@@ -1,144 +1,160 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState, useCallback, lazy, Suspense } from 'react'
+import { CircleAlert, CircleCheck, LoaderCircle, X } from 'lucide-react'
 import api, { auth } from './api'
+import { Workspace, dayKey, readLocal, saveLocal } from './tasks'
 import AuthPage from './components/AuthPage'
-import TaskForm from './components/TaskForm'
-import TaskItem from './components/TaskItem'
+import { IconButton } from './components/UI'
+import './App.css'
 
-const FILTERS = [
-  ['all', 'All'],
-  ['todo', 'To do'],
-  ['in-progress', 'In progress'],
-  ['done', 'Done'],
-]
+const Shell = lazy(() => import('./components/Shell'))
 
 export default function App() {
-  const [user, setUser] = useState(() => (auth.isAuthenticated() ? {} : null))
+  const [user, setUser] = useState(() => (auth.isAuthenticated() ? readLocal('profile', {}) : null))
+  const [theme, setTheme] = useState(() =>
+    readLocal('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+  )
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    saveLocal('theme', theme)
+  }, [theme])
+  const appearance = { theme, toggleTheme: () => setTheme(theme === 'dark' ? 'light' : 'dark') }
+  function changeUser(next) {
+    if (!next) {
+      auth.logout()
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+    saveLocal('profile', next)
+    setUser(next)
+  }
+  if (!user) return <AuthPage onAuthenticated={changeUser} {...appearance} />
+  return (
+    <Suspense
+      fallback={
+        <div className="empty">
+          <LoaderCircle className="spin" aria-label="Loading workspace" />
+        </div>
+      }
+    >
+      <Session user={user} logout={() => changeUser(null)} {...appearance} />
+    </Suspense>
+  )
+}
+
+function Session({ user, logout, ...appearance }) {
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [filter, setFilter] = useState('all')
-  const [query, setQuery] = useState('')
-  const [editing, setEditing] = useState(null)
-
+  const [attempt, retry] = useState(0)
+  const [modal, open] = useState(null)
+  const [removing, setRemoving] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [toast, setToast] = useState(null)
+  const [today, setToday] = useState(() => dayKey())
+  const notify = useCallback((message, bad = false) => setToast({ message, bad }), [])
   useEffect(() => {
-    if (!user) return
+    const interval = setInterval(() => setToday(dayKey()), 30000)
+    return () => clearInterval(interval)
+  }, [])
+  useEffect(() => {
+    if (!toast) return
+    const id = setTimeout(() => setToast(null), 3600)
+    return () => clearTimeout(id)
+  }, [toast])
+  useEffect(() => {
+    let active = true
     api
       .list()
-      .then(setTasks)
-      .catch(() => setError("Couldn't load tasks. Check that the backend is running."))
-      .finally(() => setLoading(false))
-  }, [user])
-
-  const counts = useMemo(() => {
-    const c = { all: tasks.length, todo: 0, 'in-progress': 0, done: 0 }
-    tasks.forEach((t) => c[t.status]++)
-    return c
-  }, [tasks])
-
-  const logout = () => {
-    auth.logout()
-    setUser(null)
-    setTasks([])
-  }
-
-  if (!user) return <AuthPage onAuthenticated={setUser} />
-
-  // Runs an API call, shows an error banner on failure, returns true on success.
-  const run = async (fn) => {
-    setError('')
-    try {
-      await fn()
-      return true
-    } catch (e) {
-      setError(e.response?.data?.message || 'That request failed. Try again.')
-      return false
+      .then((data) => {
+        if (!Array.isArray(data)) throw Error()
+        if (active) setTasks(data)
+      })
+      .catch((err) => {
+        if (active)
+          setError(
+            err.response?.status === 401
+              ? 'Your session has expired. Log out and sign in again.'
+              : 'Couldn’t load your tasks. Check your connection and try again.',
+          )
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
     }
+  }, [attempt])
+  const reload = () => {
+    setLoading(true)
+    setError('')
+    retry((x) => x + 1)
   }
-
-  const replace = (updated) => setTasks((ts) => ts.map((t) => (t._id === updated._id ? updated : t)))
-
-  const save = (data) =>
-    run(async () => {
-      if (editing) {
-        replace(await api.update(editing._id, data))
-        setEditing(null)
+  function show(type, task, initialDate) {
+    if (busy) return
+    setFailure('')
+    open(type ? { type, task, initialDate } : null)
+  }
+  async function mutate(task, data) {
+    if (busy) return
+    setBusy(true)
+    setFailure('')
+    try {
+      if (!data) {
+        await api.remove(task._id)
+        open(null)
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          setRemoving(task._id)
+          await new Promise((resolve) => setTimeout(resolve, 160))
+          setRemoving(null)
+        }
+        setTasks((list) => list.filter((t) => t._id !== task._id))
+        notify('Task deleted')
+      } else if (task) {
+        const updated = await api.update(task._id, data)
+        setTasks((list) => list.map((t) => (t._id === updated._id ? updated : t)))
+        notify(data.status === 'done' ? 'Task completed' : 'Task updated')
       } else {
         const created = await api.create(data)
-        setTasks((ts) => [created, ...ts])
+        setTasks((list) => [created, ...list])
+        notify('Task created')
       }
-    })
-
-  const setStatus = (task, status) => run(async () => replace(await api.update(task._id, { status })))
-
-  const remove = (task) =>
-    run(async () => {
-      await api.remove(task._id)
-      setTasks((ts) => ts.filter((t) => t._id !== task._id))
-      if (editing?._id === task._id) setEditing(null)
-    })
-
-  const visible = tasks.filter((t) => {
-    const q = query.trim().toLowerCase()
-    const matches = !q || `${t.title} ${t.description || ''}`.toLowerCase().includes(q)
-    return matches && (filter === 'all' || t.status === filter)
-  })
-
+      open(null)
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Couldn’t save your changes. Please try again.'
+      if (modal) setFailure(msg)
+      else notify(msg, true)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <main className="app">
-      <header className="top-bar">
-        <div>
-          <h1>Student Task Manager</h1>
-          <p className="muted">
-            {counts.done} of {counts.all} tasks done
-          </p>
+    <Workspace.Provider
+      value={{
+        tasks,
+        today,
+        user,
+        notify,
+        loading,
+        error,
+        reload,
+        modal,
+        show,
+        mutate,
+        busy,
+        failure,
+        removing,
+      }}
+    >
+      <Shell logout={logout} {...appearance} />
+      {toast && (
+        <div role={toast.bad ? 'alert' : 'status'} className={'toast enter ' + (toast.bad ? 'negative' : '')}>
+          {toast.bad ? <CircleAlert /> : <CircleCheck />}
+          {toast.message}
+          <IconButton label="Dismiss" onClick={() => setToast(null)}>
+            <X />
+          </IconButton>
         </div>
-        <button onClick={logout}>Log out</button>
-      </header>
-
-      <TaskForm editing={editing} onSave={save} onCancel={() => setEditing(null)} />
-
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
       )}
-
-      <div className="toolbar">
-        <div className="tabs" role="tablist">
-          {FILTERS.map(([key, label]) => (
-            <button
-              key={key}
-              role="tab"
-              aria-selected={filter === key}
-              className={filter === key ? 'tab active' : 'tab'}
-              onClick={() => setFilter(key)}
-            >
-              {label} ({counts[key]})
-            </button>
-          ))}
-        </div>
-        <input
-          type="search"
-          placeholder="Search tasks"
-          aria-label="Search tasks"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-
-      {loading ? (
-        <p className="muted">Loading tasks…</p>
-      ) : visible.length === 0 ? (
-        <p className="empty">
-          {tasks.length === 0 ? 'No tasks yet. Add your first one above.' : 'No tasks match this filter.'}
-        </p>
-      ) : (
-        <ul className="list">
-          {visible.map((task) => (
-            <TaskItem key={task._id} task={task} onStatus={setStatus} onEdit={setEditing} onDelete={remove} />
-          ))}
-        </ul>
-      )}
-    </main>
+    </Workspace.Provider>
   )
 }
